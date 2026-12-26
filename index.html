@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shorts Finder</title>
+<style>
+:root{--bg:#f3f5fb;--card:#fff;--ink:#16193a;--mute:#5b5f7e;--line:#d8dbec;--accent:#4b3df0;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101226;--card:#1a1d38;--ink:#eef0ff;--mute:#a7abcd;--line:#30345a;--accent:#8c82ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:20px 16px}
+h1{font-size:2rem;margin:0 0 4px}
+p{color:var(--mute);margin:4px 0 12px}
+label{display:block;margin:14px 0 4px;font-weight:600}
+input,select,button,textarea{width:100%;font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;margin-top:14px}
+button:disabled{opacity:.6}
+article{background:var(--card);border-left:6px solid var(--accent);border-radius:10px;padding:14px;margin-top:16px}
+h2{font-size:1.15rem;margin:0}
+.time{font-size:1.5rem;font-weight:800}
+iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:8px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Shorts Finder</h1>
+<p>Video ka link dalo, 20–50 second ke best Shorts moments pao.</p>
+<details id="setup"><summary>Free Gemini API key (ek baar)</summary>
+<p><a href="https://aistudio.google.com/apikey" target="_blank">Yahan se key banao</a>, phir paste karo. Key is phone ke browser mein save hoti hai.</p>
+<input id="key" type="password" placeholder="API key">
+<label for="model">Model</label>
+<input id="model" value="gemini-3.8-flash">
+</details>
+<label for="url">YouTube link (public video)</label>
+<input id="url" type="url" placeholder="https://youtu.be/...">
+<label for="niche">Channel kis baare mein hai?</label>
+<input id="niche" placeholder="jaise: motivation, cooking, tech">
+<label for="count">Kitne suggestions?</label>
+<select id="count"><option>3</option><option selected>5</option><option>8</option></select>
+<button id="go">Shorts dhoondo</button>
+<p id="status" role="status"></p>
+<div id="out"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=k=>{try{return localStorage.getItem(k)||""}catch(e){return ""}};
+const save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+["key","niche","model"].forEach(k=>{const v=load(k);if(v)$(k).value=v});
+$("setup").open=!$("key").value;
+const videoId=u=>(u.match(/(?:youtu\.be\/|[?&]v=|shorts\/|live\/|embed\/)([\w-]{11})/)||[])[1];
+const secs=t=>String(t).split(":").reduce((a,b)=>a*60+Number(b),0);
+const fmt=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+function add(parent,tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.appendChild(e);return e}
+
+$("go").onclick=async()=>{
+  const key=$("key").value.trim(),id=videoId($("url").value.trim()),model=$("model").value.trim();
+  const status=$("status"),out=$("out");
+  if(!key){$("setup").open=true;status.textContent="Pehle API key dalo.";return}
+  if(!id){status.textContent="Sahi YouTube link dalo.";return}
+  ["key","niche","model"].forEach(k=>save(k,$(k).value.trim()));
+  out.textContent="";$("go").disabled=true;
+  status.textContent="Video dekh raha hai… kuch minute lag sakte hain. Screen on rakho.";
+  const prompt=`You are a YouTube Shorts editor. Watch this video (audio and visuals). Channel topic: "${$("niche").value||"unknown"}".
+Pick the ${$("count").value} strongest self-contained moments for Shorts, for a broad audience aged 16 to 80: clear language, emotion, curiosity or useful value, respectful humour, no niche slang.
+Each clip MUST be 20 to 50 seconds, start on a strong hook, end on a complete thought, and not overlap another. Use only real timestamps from this video. If there are fewer good moments, return fewer.
+Write all text in simple Hinglish. Return JSON only, an array sorted best first:
+[{"start":"MM:SS","end":"MM:SS","score":0-100,"title":"","hook_text":"on-screen text for first 3 seconds","why":"","edit_tip":"","hashtags":""}]`;
+  try{
+    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{
+      method:"POST",
+      headers:{"Content-Type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({contents:[{parts:[{file_data:{file_uri:"https://www.youtube.com/watch?v="+id}},{text:prompt}]}],generationConfig:{responseMimeType:"application/json"}})
+    });
+    const data=await res.json();
+    if(!res.ok)throw new Error(res.status===429?"Free limit khatam. Thodi der ya kal try karo.":data.error?.message||"Request fail hui");
+    const text=data.candidates?.[0]?.content?.parts?.filter(p=>p.text&&!p.thought).map(p=>p.text).join("");
+    if(!text)throw new Error("Koi jawab nahi mila. Doosra video try karo.");
+    const clips=JSON.parse(text).map(c=>({...c,s:secs(c.start),e:secs(c.end)})).filter(c=>c.e-c.s>=20&&c.e-c.s<=50);
+    status.textContent=clips.length?`${clips.length} suggestions. Score AI ka andaza hai, views ki guarantee nahi.`:"20–50 second ka clip nahi mila. Dobara try karo.";
+    clips.forEach(c=>{
+      const a=add(out,"article","");
+      add(a,"div",`${fmt(c.s)} – ${fmt(c.e)}`,"time");
+      add(a,"p",`${c.e-c.s} sec, score ${c.score}/100`);
+      add(a,"h2",c.title);
+      add(a,"p","Hook: "+c.hook_text);
+      add(a,"p","Kyun chalega: "+c.why);
+      add(a,"p","Editing: "+c.edit_tip);
+      add(a,"p",c.hashtags);
+      const f=add(a,"iframe","");
+      f.loading="lazy";f.allowFullscreen=true;f.title=c.title;
+      f.src=`https://www.youtube.com/embed/${id}?start=${c.s}&end=${c.e}`;
+    });
+  }catch(err){
+    status.textContent="Error: "+err.message+" (Model error ho to AI Studio se naya Flash model naam dalo.)";
+  }
+  $("go").disabled=false;
+};
+</script>
+</body>
+</html>
